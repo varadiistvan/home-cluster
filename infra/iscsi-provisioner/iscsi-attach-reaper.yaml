@@ -119,7 +119,7 @@ spec:
             - name: HEARTBEAT_MAX_AGE_SECONDS
               value: "420"
             - name: DRY_RUN
-              value: "true"
+              value: "false"
             # "" = all namespaces. Comma-separated allowlist during rollout.
             - name: RESTRICT_TO_NAMESPACES
               value: ""
