@@ -7,18 +7,10 @@ metadata:
 spec:
   talos:
     # renovate: datasource=docker depName=ghcr.io/siderolabs/installer
-    version: v1.13.5
+    version: v1.14.7
 
-  # p1/p3 (RPi5) were excluded while the rpi_5 overlay kept overwriting the custom
-  # U-Boot that boots NVMe. Both now run overlay-less c1688433… (docs/rpi5-boot-chain.md).
-  nodeSelector:
-    matchExpressions:
-      - key: kubernetes.io/hostname
-        operator: NotIn
-        values:
-          - p1
-          - p3
-
+  # No node exclusion: both RPi5s run the overlay-less schematic c1688433…, so an
+  # upgrade no longer overwrites the custom U-Boot (docs/rpi5-boot-chain.md).
   policy:
     debug: false
     force: false
