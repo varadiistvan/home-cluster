@@ -336,9 +336,10 @@ been migrated by hand**, otherwise tuppr performs the first boot-asset rewrite u
 > Also stale: the `# minipc/mac mini schematic id` comments in `talconfig.yaml` no longer match the
 > generated IDs (`bd134264…`, `e187c9b9…`).
 
-Trade-offs: dtbs/`config.txt` stay frozen at the June build (already true in practice); a future
-kernel that needs newer dtbs means a manual refresh; the boot chain stays a documented manual
-artifact rather than a pipeline output.
+Trade-offs: nothing rewrites the boot assets any more, so `config.txt` and the **dtbs freeze**
+wherever they were left — and §6 shows the dtbs really are the kernel's device tree, so they have
+to be refreshed by hand when a Talos bump changes them. Procedure is in §6 (done for v1.14.7 on
+2026-11-29). The boot chain also stays a documented manual artifact rather than a pipeline output.
 
 ---
 
@@ -368,3 +369,70 @@ node is still up, instead of showing up as a dead Pi after the reboot.
 | `talos/u-boot-rpi5-nvme.bin` | stays as the reference artifact; in A it also becomes overlay input |
 | `talos-rpi.raw.xz` | in A, replaced by a per-release imager-built disk image |
 | `CLAUDE.md` | rewrite the "why the version is pinned" note once the pin is gone |
+
+---
+
+## 6. The ESP dtbs ARE the kernel's device tree — refresh them by hand
+
+Measured 2026-11-29 while refreshing both Pi5s to the v1.14.7 dtb set.
+
+`grub.cfg` has **no `devicetree` line** — just `linux /A/vmlinuz …` + `initrd /A/initramfs.xz`. The
+device tree therefore comes from **U-Boot**, which loads `$fdtfile` (`bcm2712-rpi-5-b.dtb`) off the
+ESP and hands it to the kernel through the EFI DT table. So a stale ESP dtb pins the kernel to a
+stale device tree, silently, forever — the opposite of the old overlay behaviour, which refreshed
+them (along with clobbering `u-boot.bin`).
+
+Proof — decompile `/sys/firmware/fdt` (the blob the kernel actually booted with) and compare:
+
+| | vs ESP dtb (from 1.13.5) | vs the v1.14.7 dtb |
+|---|---|---|
+| live DT before refresh | **86** differing dts lines | 405 |
+| live DT after refresh | 407 | **92** |
+
+The relationship flips, so the ESP file is the source. The residual ~90 lines are runtime fixups:
+`/chosen` bootargs, `local-mac-address`, `max-link-speed`, `status`, `reg`.
+
+`overlays/*.dtbo` were deliberately **left alone** (365 on the nodes, 385 in v1.14.7): the EEPROM
+firmware applies those per `config.txt`, so they pair with the firmware version, not the kernel,
+and no `config.txt` line references anything new.
+
+### Procedure
+
+```sh
+# 1. pull the dtbs out of the target release's overlay-built image.
+#    The ESP is the first 100MB of the disk, so only ~100MB needs decompressing.
+OLD=ea157f0b3d7f19380e597fc45a65a85f792ff8af0a24caebea099536fe7f9ccb   # the overlay schematic
+curl -sL "https://factory.talos.dev/image/$OLD/v1.14.7/metal-arm64.raw.xz" \
+  | xz -dc | head -c 105906176 > head.img
+dd if=head.img of=efi.img bs=512 skip=2048 count=204800 status=none
+mkdir newdtbs && mcopy -s -i efi.img '::*.dtb' ./newdtbs/
+tar -czf newdtbs.tgz -C newdtbs .
+
+# 2. back up, then write — talos/rpi5/esp-maint.yaml gives a privileged pod per node
+kubectl -n efi-probe exec esp-maint-p1 -- sh -c \
+  'mount -t vfat /dev/nvme0n1p1 /mnt; tar -czf /tmp/esp-backup.tgz -C /mnt .'
+kubectl -n efi-probe cp efi-probe/esp-maint-p1:/tmp/esp-backup.tgz ./esp-p1-pre-refresh.tgz
+kubectl -n efi-probe cp newdtbs.tgz esp-maint-p1:/tmp/
+kubectl -n efi-probe exec esp-maint-p1 -- sh -c '
+  mount -o remount,rw /mnt
+  mkdir -p /mnt/dtbs-pre-1.14.7 && cp /mnt/*.dtb /mnt/dtbs-pre-1.14.7/
+  tar -xzf /tmp/newdtbs.tgz -C /mnt && sync
+  sha256sum /mnt/bcm2712-rpi-5-b.dtb /mnt/u-boot.bin /mnt/config.txt   # last two must not change
+  mount -o remount,ro /mnt'
+```
+
+Two gotchas, both hit for real:
+
+- Talos's root fs is read-only, so a `hostPath` + `DirectoryOrCreate` mountpoint fails with
+  `mkdir /mnt-esp: read-only file system`. Mount **inside** the container; only `/dev` needs a
+  hostPath.
+- The ESP is `nvme0n1p1` (vfat). `by-partlabel/BOOT` is the ext4 **A/B** partition `nvme0n1p3` —
+  mounting it as vfat gives `Invalid argument`.
+
+### State after 2026-11-29
+
+Both ESPs hold the v1.14.7 dtbs (`bcm2712-rpi-5-b.dtb` = `01fba066…`); the previous set is kept on
+each ESP under `/dtbs-pre-1.14.7/`, and full pre-refresh ESP tarballs are in
+`/tmp/esp-backup/esp-p{1,3}-pre-dtb-refresh.tgz`. Both nodes rebooted onto the new DT and are Ready
+on Talos v1.13.5 — each shows the same signature (live DT 92 dts lines from the v1.14.7 dtb, 407
+from the old one), so the refresh is confirmed in the running kernel, not just on disk.

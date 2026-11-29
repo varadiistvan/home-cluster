@@ -1,0 +1,61 @@
+---
+# Maintenance pod for the RPi5 ESPs (nvme0n1p1, vfat). Mount it inside the
+# container -- Talos root is read-only. Procedure: docs/rpi5-boot-chain.md §6.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: efi-probe
+  labels:
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/audit: privileged
+    pod-security.kubernetes.io/warn: privileged
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: esp-maint-p1
+  namespace: efi-probe
+spec:
+  nodeName: p1
+  hostPID: true
+  tolerations:
+    - operator: Exists
+  containers:
+    - name: maint
+      image: alpine:3.24
+      command: ["/bin/sh", "-c", "sleep 3600"]
+      securityContext:
+        privileged: true
+      volumeMounts:
+        - name: dev
+          mountPath: /dev
+  volumes:
+    - name: dev
+      hostPath:
+        path: /dev
+        type: Directory
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: esp-maint-p3
+  namespace: efi-probe
+spec:
+  nodeName: p3
+  hostPID: true
+  tolerations:
+    - operator: Exists
+  containers:
+    - name: maint
+      image: alpine:3.24
+      command: ["/bin/sh", "-c", "sleep 3600"]
+      securityContext:
+        privileged: true
+      volumeMounts:
+        - name: dev
+          mountPath: /dev
+  volumes:
+    - name: dev
+      hostPath:
+        path: /dev
+        type: Directory
