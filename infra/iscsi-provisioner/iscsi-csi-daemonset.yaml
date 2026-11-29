@@ -77,7 +77,7 @@ spec:
               memory: 256Mi
         - name: iscsi-plugin
           # renovate: datasource=docker depName=harbor.stevevaradi.me/stevevaradi/csi-driver-iscsi
-          image: harbor.stevevaradi.me/stevevaradi/csi-driver-iscsi:v2.14.0
+          image: harbor.stevevaradi.me/stevevaradi/csi-driver-iscsi:v2.14.1
           imagePullPolicy: Always
           args:
             - "--endpoint=$(CSI_ENDPOINT)"
