@@ -127,6 +127,29 @@ func (util *ISCSIUtil) AttachDisk(b iscsiDiskMounter) (string, error) {
 	return devicePath, err
 }
 
+// Seams for unit tests: DetachDisk reaches the host through these, so the stale-device path
+// can be exercised without iscsiadm or a real iSCSI session.
+var (
+	connectorFromFile = iscsiLib.GetConnectorFromFile
+	logoutByIQN       = bestEffortLogoutByIQN
+)
+
+// isDeviceGoneError reports whether err means "the device named in the connector state is not
+// present anymore" rather than "something is wrong". lsblk exits 32 when none of the paths it
+// was given exist and 64 when only some are missing, and unpublish passes a single path, so a
+// stale name always yields 32 - which is why lsblk()'s non-strict tolerance
+// (pkg/iscsilib/iscsi.go) never covers it.
+func isDeviceGoneError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var ee *osexec.ExitError
+	if errors.As(err, &ee) {
+		return ee.ExitCode() == 32
+	}
+	return strings.Contains(err.Error(), "not a block device")
+}
+
 func (util *ISCSIUtil) DetachDisk(c iscsiDiskUnmounter, targetPath string) error {
 	// If path doesn't exist, nothing to do.
 	if pathExists, err := mount.PathExists(targetPath); err != nil {
@@ -167,14 +190,28 @@ func (util *ISCSIUtil) DetachDisk(c iscsiDiskUnmounter, targetPath string) error
 	// Try to load connector state (now persisted under /var/lib/iscsi-csi).
 	iscsiInfoPath := getIscsiInfoPath(c.VolName)
 	klog.Infof("loading ISCSI connection info from %s", iscsiInfoPath)
-	connector, cerr := iscsiLib.GetConnectorFromFile(iscsiInfoPath)
+	connector, cerr := connectorFromFile(iscsiInfoPath)
 	if cerr != nil {
-		if errors.Is(cerr, os.ErrNotExist) {
+		switch {
+		case errors.Is(cerr, os.ErrNotExist):
 			// Pod/plugin probably restarted and we lost the JSON.
 			// Best-effort: logout & delete DB entry by IQN.
 			klog.Warningf("connector state missing, attempting best-effort logout for %s", c.VolName)
-			_ = bestEffortLogoutByIQN(c.VolName)
-		} else {
+			_ = logoutByIQN(c.VolName)
+		case isDeviceGoneError(cerr):
+			// The state file names a /dev/sdX that is no longer there. Drive letters are
+			// assigned by the kernel and are not stable across a reboot or a rescan, so this
+			// is not transient: the recorded name never becomes valid again. Nothing is left
+			// to flush or delete, so log out by IQN (the stable identity, and the volume name
+			// here) and let the unpublish succeed. Returning an error instead pins
+			// node.status.volumesInUse forever - kubelet retries on a 2m backoff, the
+			// VolumeAttachment is never deleted, and the volume can never attach on the node
+			// where the pod actually runs.
+			klog.Warningf("connector state for %s names a device that is gone (%v), logging out by IQN", c.VolName, cerr)
+			if err := logoutByIQN(c.VolName); err != nil {
+				klog.Errorf("iscsi detach disk: best-effort logout failed for %s: %v", c.VolName, err)
+			}
+		default:
 			return status.Error(codes.Internal, cerr.Error())
 		}
 	} else {
