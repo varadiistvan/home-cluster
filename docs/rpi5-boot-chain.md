@@ -76,7 +76,8 @@ Upgrade path, Talos v1.13.5 and v1.14.7 (identical in both):
 
 1. tuppr builds the target image from the node's current `machine.install.image`
    — `home-operations/tuppr internal/controller/talosupgrade/upgrade.go:1012` (`buildTalosUpgradeImage`).
-   For `p1`/`p3` that is `factory.talos.dev/metal-installer/ea157f0b…:vX`.
+   For `p1`/`p3` that was `factory.talos.dev/metal-installer/ea157f0b…:vX` before the
+   migration; both boards now name `c1688433…`, so this step builds the overlay-less image.
 2. `talosctl upgrade` → machined `Upgrade` task → `install.RunInstallerContainer(...)`
    — `talos internal/app/machined/pkg/runtime/v1alpha1/v1alpha1_sequencer_tasks.go:1235`.
 3. The installer image was built **with an overlay**, so it carries `/overlay/extra-options` +

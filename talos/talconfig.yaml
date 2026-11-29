@@ -4,9 +4,9 @@
 clusterName: home
 # talhelper-validated
 # renovate: datasource=github-releases depName=siderolabs/talos versioning=semver
-talosVersion: v1.13.5
+talosVersion: v1.14.7
 # renovate: datasource=github-releases depName=kubernetes/kubernetes versioning=semver
-kubernetesVersion: v1.36.2
+kubernetesVersion: v1.37.3
 # Shared VIP for the API server, held by whichever control plane is alive.
 # 192.168.0.155 assumed free — verify before cutover (.150 is the zigbee coordinator!).
 endpoint: https://192.168.0.155:6443
