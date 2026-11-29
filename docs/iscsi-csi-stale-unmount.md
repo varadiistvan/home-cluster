@@ -1,7 +1,11 @@
-# iSCSI CSI: stale `/dev/sdX` makes NodeUnstageVolume fail forever
+# iSCSI CSI: stale `/dev/sdX` makes `NodeUnpublishVolume` fail forever
 
 Hit on 2026-11-29 during the Talos v1.14.7 roll. Cost ~40 minutes and left the
 Postgres cluster with no replicas until it was cleared.
+
+Driver: `harbor.stevevaradi.me/stevevaradi/csi-driver-iscsi:v2.14.0`, a fork of
+`github.com/kubernetes-csi/csi-driver-iscsi` vendored at
+`self-built/images/csi-driver-iscsi/`. Line numbers below are that tree.
 
 ## Symptom chain
 
@@ -18,20 +22,70 @@ It never looks like a storage problem from the top:
 
 ## Root cause
 
-`iscsi.stevevaradi.me` driver, `NodeUnstageVolume`:
+The teardown path is `NodeUnpublishVolume` — `NodeStageVolume`/`NodeUnstageVolume` are
+deliberate no-ops in this fork (`pkg/iscsi/nodeserver.go:85-91`), so all of it happens in
+`DetachDisk`:
 
 ```
-iscsi_util.go:151  Unmount skipped: /var/lib/kubelet/pods/<uid>/volumes/kubernetes.io~csi/pvc-…/mount not found
+nodeserver.go:78    iscsiutil.DetachDisk(*diskUnmounter, targetPath)
+iscsi_util.go:170   iscsiLib.GetConnectorFromFile(iscsiInfoPath)
+iscsi.go:696        GetSCSIDevices([]string{c.MountTargetDevice.GetPath()}, false)
+iscsi.go:499        lsblk(devicePaths, strict=false)
+```
+
+The connector state persisted at `/var/lib/iscsi-csi/iscsi-iqn.<vol>.json` stores the device
+**by kernel-assigned name**:
+
+```go
+// pkg/iscsilib/iscsi.go:76-86
+MountTargetDevice *Device  `json:"mount_target_device"`
+Devices           []Device `json:"devices"`
+
+// pkg/iscsilib/iscsi.go:59-66, 765-771
+type Device struct { Name string; Hctl string; … }   // Name == "sdb"
+func (d *Device) GetPath() string { return filepath.Join("/dev", d.Name) }
+```
+
+iSCSI drive letters are not stable across a reboot or rescan — p3 came back with `sdd`/`sde`
+where the file still said `sdb`/`sdc`. `GetConnectorFromFile` re-validates that path with
+`lsblk`, which fails:
+
+```go
+// pkg/iscsilib/iscsi.go:534-538
+if ee, ok := err.(*exec.ExitError); ok {
+    if strict || ee.ExitCode() != 64 {   // tolerate only *partial* results
+        return nil, err
+    }
+}
+```
+
+`lsblk` exits **64** when *some* of the named devices exist and **32** when *none* do. Unpublish
+passes exactly one path, so a stale name always produces 32, never 64 — the non-strict tolerance
+cannot fire. `GetConnectorFromFile` returns the error, and `DetachDisk` turns anything that is not
+`os.ErrNotExist` into a permanent gRPC failure:
+
+```go
+// pkg/iscsi/iscsi_util.go:170-179
+connector, cerr := iscsiLib.GetConnectorFromFile(iscsiInfoPath)
+if cerr != nil {
+    if errors.Is(cerr, os.ErrNotExist) {
+        _ = bestEffortLogoutByIQN(c.VolName)      // escape hatch: only for a *missing* file
+    } else {
+        return status.Error(codes.Internal, cerr.Error())   // <-- stale device lands here
+    }
+}
+```
+
+Observed as:
+
+```
+iscsi_util.go:151  Unmount skipped: …/pvc-…/mount not found
 iscsi_util.go:169  loading ISCSI connection info from /var/lib/iscsi-csi/iscsi-iqn.pvc-….json
 iscsi.go:501       An error occurred while looking info about SCSI devices: lsblk: /dev/sdc: not a block device
 utils.go:67        GRPC error: code = Internal … lsblk: /dev/sdb: not a block device (exit status 32)
 ```
 
-The driver resolves the device from a **`/dev/sdX` name recorded in its own JSON state**
-(`/var/lib/iscsi-csi/iscsi-iqn.<vol>.json`). iSCSI drive letters are not stable across a node
-reboot or a rescan — p3 came back with `sdd`/`sde` where the file still said `sdb`/`sdc`. `lsblk`
-exits 32, the driver returns `Internal`, and the failure is permanent because the recorded name
-never becomes valid again.
+The failure is permanent because the recorded name never becomes valid again.
 
 Consequences cascade:
 
@@ -41,6 +95,10 @@ Consequences cascade:
   never deletes the `VolumeAttachment`.
 - The new node therefore cannot attach the RWO volume → `Multi-Attach error`.
 - The CNPG replica can't start → PDB allows 0 disruptions → tuppr can't drain the next node.
+
+The same bug also disables the fork's own self-healing: `AttachDisk` calls `DetachDisk` to drop a
+session that returned I/O errors before reconnecting (`pkg/iscsi/iscsi_util.go:79-92`), and that
+call fails the same way.
 
 ## Diagnose
 
@@ -57,7 +115,7 @@ kubectl -n storage logs <iscsi-csi-node-pod-on-that-node> -c iscsi-plugin --tail
 # 4. prove the recorded name is stale
 kubectl -n storage exec <iscsi-csi-node-pod> -c iscsi-plugin -- ls /sys/block | tr '\n' ' '
 kubectl -n storage exec <iscsi-csi-node-pod> -c iscsi-plugin -- \
-  cat /var/lib/iscsi-csi/iscsi-iqn.pvc-<hash>.json
+  python3 -c "import json;d=json.load(open('/var/lib/iscsi-csi/iscsi-iqn.pvc-<hash>.json'));print(d['mount_target_device'], d['target_iqn'], d['lun'])"
 ```
 
 Do **not** just delete the `VolumeAttachment`: kubelet still reports the volume in use, so the
@@ -80,20 +138,28 @@ at the node where the pod actually runs, the pod attaches and starts, CNPG retur
 `talosctl restart kubelet` is **not** an option — kubelet is a Talos service, not a container
 (`error: container "kubelet" not found`).
 
-## Proper fix (still to do)
+## Proper fix
 
-In the driver's unstage path, a missing device must be treated as *already detached*, not as an
-error:
+The stable identity of a volume is IQN + portal + LUN, all of which are already in the connector
+file. `Name` and `Hctl` are both kernel-assigned and both change across reboots, so neither can be
+the key.
 
-- resolve by session/IQN (`iscsiadm -m session` + the `/sys/class/iscsi_session/*/` mapping) rather
-  than by a persisted `/dev/sdX`;
-- if `lsblk` reports "not a block device", log and return OK;
-- and consider having `iscsi-attach-reaper` act on its own finding instead of running
-  `dry-run=true` with a 1800 s grace.
+1. **Stop failing on a vanished device.** In `DetachDisk` (`pkg/iscsi/iscsi_util.go:170-179`), any
+   `GetConnectorFromFile` failure after the target is confirmed unmounted should fall through to
+   the existing `bestEffortLogoutByIQN(c.VolName)` and then remove the JSON — the same treatment
+   `os.ErrNotExist` already gets. This alone removes the deadlock.
+2. **Re-resolve instead of trusting the name.** Before `DisconnectVolume`, map the IQN back to the
+   current device: `/sys/class/iscsi_session/session*/targetname` → `att_hostt`/`hostN` →
+   `/sys/class/scsi_host/hostN/*/target*:*:*:<lun>/block/*`. Overwrite `MountTargetDevice.Name`
+   with what is actually there, so `RemoveSCSIDevices` removes the right disk.
+3. **Widen the tolerance.** `lsblk()` (`pkg/iscsilib/iscsi.go:534`) should treat exit 32 as "device
+   absent" for callers that only need to disconnect, rather than as a hard error.
+4. **Let the reaper act.** `iscsi-attach-reaper` correctly identified both incidents and then
+   deliberately did nothing (`dry-run=true`, 1800 s grace).
 
 ## Why this keeps happening during upgrades
 
 Any node reboot can move the letters, and a Talos roll reboots every node. Each CNPG instance
-eviction then depends on a clean unstage on the node that is about to be upgraded. So the roll is
+eviction then depends on a clean unpublish on the node that is about to be upgraded. So the roll is
 effectively serialized behind this bug: fix it in the driver and the whole class of stall goes
 away.
