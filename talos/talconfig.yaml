@@ -210,12 +210,18 @@ nodes:
         vip:
           ip: 192.168.0.155
     schematic:
-      overlay:
-        image: siderolabs/sbc-raspberrypi
-        name: rpi_5
-        options:
-          configTxtAppend: dtparam=pciex1_gen=3
+      # Deliberately NO overlay: the rpi_5 overlay installer re-writes u-boot.bin,
+      # config.txt and the dtbs on every upgrade, and its stock U-Boot cannot boot
+      # NVMe on these boards (docs/rpi5-boot-chain.md).
       customization:
+        # Contributed by the overlay before; Talos ships no console= default, so
+        # they must stay explicit. The factory bakes them into the installer UKI,
+        # which grubUseUKICmdline: true makes grub.cfg use.
+        extraKernelArgs:
+          - console=tty0
+          - console=ttyAMA10,115200
+          - sysctl.kernel.kexec_load_disabled=1
+          - talos.dashboard.disabled=1
         systemExtensions:
           officialExtensions:
             - siderolabs/iscsi-tools
@@ -238,18 +244,22 @@ nodes:
         vip:
           ip: 192.168.0.155
     schematic:
-      overlay:
-        image: siderolabs/sbc-raspberrypi
-        name: rpi_5
-        options:
-          configTxtAppend: dtparam=pciex1_gen=3
+      # Deliberately NO overlay — see the note on p1 and docs/rpi5-boot-chain.md.
       customization:
+        # See the note on p1: overlay-provided kernel args, now explicit.
+        extraKernelArgs:
+          - console=tty0
+          - console=ttyAMA10,115200
+          - sysctl.kernel.kexec_load_disabled=1
+          - talos.dashboard.disabled=1
         systemExtensions:
           officialExtensions:
             - siderolabs/iscsi-tools
             - siderolabs/util-linux-tools
 
-# rpi schematic id: ea157f0b3d7f19380e597fc45a65a85f792ff8af0a24caebea099536fe7f9ccb
+# rpi schematic id: c1688433a882c7253a4793512362fe48279fb8352e16636841aa5fa3b5302944
+#   (no overlay + explicit kernel args — see docs/rpi5-boot-chain.md; nodes still RUN
+#    ea157f0b3d7f19380e597fc45a65a85f792ff8af0a24caebea099536fe7f9ccb until the migration)
 # opi schematic id: 5258e9d6736ebc13ab95e887892a8ad4fe04e1b0b032b38c3a10a1624005bd62
-# minipc schematic id: 9ba0b24a91c2b56085dceb616daaf013f0453bcf2f2036814be062733e583806
-# mac mini schematic id: 88d1f7a5c4f1d3aba7df787c448c1d3d008ed29cfb34af53fa0df4336a56040b
+# minipc schematic id: bd13426422ec4f8f84417b7ab5b89df978f72d9654ddfd18231509cc5904a48f
+# mac mini schematic id: e187c9b90f773cd8c84e5a3265c5554ee787b2fe67b508d9f955e90e7ae8c96c

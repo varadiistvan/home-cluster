@@ -1,0 +1,138 @@
+# Read-only snapshot of the RPi5 boot state, to diff before/after an upgrade.
+# u-boot.bin must stay a7de7ac9… (docs/rpi5-boot-chain.md).
+#   kubectl apply -f talos/rpi5/efi-probe.yaml
+#   kubectl logs -n efi-probe -l app.kubernetes.io/name=efi-probe > before.txt
+#   kubectl delete -f talos/rpi5/efi-probe.yaml
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: efi-probe
+  labels:
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/audit: privileged
+    pod-security.kubernetes.io/warn: privileged
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: efi-probe-script
+  namespace: efi-probe
+data:
+  probe.sh: |
+    #!/bin/sh
+    set -x
+    EXPECTED_CUSTOM=a7de7ac93fd0b56564d1af0b98f1dd93523d01b6e041664458a8d94a9795be94
+    EXPECTED_STOCK=213b180a0d5359f728c2a69189c67f541dcb5fa8942cd13ce5dfaf073ea89c45
+
+    mkdir -p /mnt/efi /mnt/boot
+    echo "===== NODE=$NODE ====="
+    echo "--- kernel cmdline"; cat /proc/cmdline
+
+    mount -o ro /hostdev/nvme0n1p1 /mnt/efi || { echo "ESP MOUNT FAILED"; exit 1; }
+    mount -o ro /hostdev/nvme0n1p3 /mnt/boot || echo "BOOT MOUNT FAILED"
+
+    echo "--- ESP hashes (compare before/after byte for byte)"
+    sha256sum /mnt/efi/u-boot.bin /mnt/efi/config.txt /mnt/efi/EFI/boot/BOOTAA64.efi \
+              /mnt/efi/bcm2712-rpi-5-b.dtb 2>/dev/null
+    H=$(sha256sum /mnt/efi/u-boot.bin | cut -d' ' -f1)
+    case "$H" in
+      "$EXPECTED_CUSTOM") echo "VERDICT u-boot.bin: CUSTOM (correct, boots NVMe)" ;;
+      "$EXPECTED_STOCK")  echo "VERDICT u-boot.bin: STOCK OVERLAY BUILD — node will not boot NVMe" ;;
+      *)                  echo "VERDICT u-boot.bin: UNKNOWN BUILD" ;;
+    esac
+    echo "--- ESP config.txt [pi5] section"
+    grep -A2 '\[pi5\]' /mnt/efi/config.txt 2>/dev/null
+    echo "--- ESP files outside overlays/"
+    find /mnt/efi -type f -not -path '/mnt/efi/overlays/*' | sort
+    echo "--- overlays/ count: $(ls /mnt/efi/overlays 2>/dev/null | wc -l)"
+    echo "--- ESP non-standard files (upgrades leave backups here)"
+    ls -la /mnt/efi | awk 'NR>1 && $9 != "" && $9 !~ /^(COPYING\.linux|bcm2712.*\.dtb|config\.txt|overlays|u-boot\.bin|ubootefi\.var)$/'
+
+    echo "--- BOOT partition free space"
+    df -h /mnt/boot 2>/dev/null
+    echo "--- BOOT slots"
+    ls -la /mnt/boot/A /mnt/boot/B 2>/dev/null
+    echo "--- BOOT slot hashes"
+    sha256sum /mnt/boot/A/vmlinuz /mnt/boot/B/vmlinuz /mnt/boot/grub/grub.cfg 2>/dev/null
+    echo "--- grub.cfg"
+    cat /mnt/boot/grub/grub.cfg 2>/dev/null
+
+    umount /mnt/efi /mnt/boot 2>/dev/null
+    echo "===== DONE $NODE ====="
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: efi-probe-p1
+  namespace: efi-probe
+  labels:
+    app.kubernetes.io/name: efi-probe
+spec:
+  nodeName: p1
+  restartPolicy: Never
+  tolerations:
+    - operator: Exists
+  containers:
+    - name: probe
+      image: alpine:3.24
+      securityContext:
+        privileged: true
+      command: ["/bin/sh", "/script/probe.sh"]
+      env:
+        - name: NODE
+          valueFrom:
+            fieldRef:
+              fieldPath: spec.nodeName
+      volumeMounts:
+        - name: dev
+          mountPath: /hostdev
+        - name: script
+          mountPath: /script
+          readOnly: true
+  volumes:
+    - name: dev
+      hostPath:
+        path: /dev
+        type: Directory
+    - name: script
+      configMap:
+        name: efi-probe-script
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: efi-probe-p3
+  namespace: efi-probe
+  labels:
+    app.kubernetes.io/name: efi-probe
+spec:
+  nodeName: p3
+  restartPolicy: Never
+  tolerations:
+    - operator: Exists
+  containers:
+    - name: probe
+      image: alpine:3.24
+      securityContext:
+        privileged: true
+      command: ["/bin/sh", "/script/probe.sh"]
+      env:
+        - name: NODE
+          valueFrom:
+            fieldRef:
+              fieldPath: spec.nodeName
+      volumeMounts:
+        - name: dev
+          mountPath: /hostdev
+        - name: script
+          mountPath: /script
+          readOnly: true
+  volumes:
+    - name: dev
+      hostPath:
+        path: /dev
+        type: Directory
+    - name: script
+      configMap:
+        name: efi-probe-script

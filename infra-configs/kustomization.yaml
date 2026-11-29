@@ -7,5 +7,6 @@ resources:
   - ./intel-device-plugin.yaml
   - ./nfd-rules.yaml
   - ./talos-upgrade.yaml
+  - ./tuppr-rpi5-schematic.yaml
   - ./kubernetes-upgrade.yaml
   - ./set-timezone-policy.yaml

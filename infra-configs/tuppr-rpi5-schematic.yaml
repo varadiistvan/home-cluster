@@ -1,0 +1,20 @@
+# tuppr builds the upgrade image from each node's machine.install.image, which on
+# p1/p3 still names the old overlay schematic (ea157f0b…) that they can never use.
+# These annotations override it. Keep them until machine.install.image is updated
+# to c1688433… — see docs/rpi5-boot-chain.md.
+---
+apiVersion: v1
+kind: Node
+metadata:
+  name: p1
+  annotations:
+    tuppr.home-operations.com/factory-url: factory.talos.dev/metal-installer
+    tuppr.home-operations.com/schematic: c1688433a882c7253a4793512362fe48279fb8352e16636841aa5fa3b5302944
+---
+apiVersion: v1
+kind: Node
+metadata:
+  name: p3
+  annotations:
+    tuppr.home-operations.com/factory-url: factory.talos.dev/metal-installer
+    tuppr.home-operations.com/schematic: c1688433a882c7253a4793512362fe48279fb8352e16636841aa5fa3b5302944
