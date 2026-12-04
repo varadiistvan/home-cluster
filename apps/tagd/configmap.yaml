@@ -16,7 +16,36 @@ metadata:
     app.kubernetes.io/name: tagd
     app.kubernetes.io/instance: tagd
 data:
-  fmdn-fetch.toml: |
+  # `tag serve <network>` reads this for its paths; the image sets TAG_CONFIG to it. Absent, both
+  # containers log "no /etc/tag/tag.toml … using defaults" and keep working, which is a warning
+  # nobody reads at 3 am.
+  tag.toml: |
+    [paths]
+    apple_config = "/etc/tag/findmy-fetch.toml"
+    google_config = "/etc/tag/fmdn-fetch.toml"
+    key_dir = "/data/keys"
+  # Apple-side daemon. Loopback only: outside this pod nothing talks to it — the Google daemon
+  # forwards registrations, and positions leave over MQTT. It cannot run without anisette, so it
+  # depends on the `anisette` sidecar being up, and `[machine]` below must be the identity that
+  # sidecar's provisioned state was created with, or Apple sees a new unprovisioned device.
+  findmy-fetch.toml: |
+    listen = "127.0.0.1:8088"
+    poll_interval_secs = 300
+    # Relative to /data, the PVC: this holds the mobileme delegate token. Losing it means logging
+    # in again, which means a new device signature and possibly a code.
+    state_file = ".findmy-session.json"
+    username = "kulturtori@gmail.com"
+    password = { env = "TAG_APPLE_PASSWORD" }
+    # `POST /register` from the app lands a key here, and the next poll adopts it.
+    tags_dir = "keys"
+    [anisette]
+    type = "remote"
+    url = "http://127.0.0.1:6969"
+    [machine]
+    device_id = "00006000-2C96D662829059E2"
+    local_user_uuid = "E988AD5F44CF01EECEE965B19C2195F1"
+    serial = "C02KQ7QH69LM"
+    rinfo = "33883392"
     # edited by hand for the cluster; `tag config set` writes the laptop copy
     bind = "0.0.0.0"
     port = 8089
@@ -35,8 +64,9 @@ data:
     # Forward a phone registration to the Apple daemon so one tap covers both networks. Apple's
     # daemon needs anisette, so it runs on a machine of its own; its token is a separate Secret key
     # (TAG_APPLE_TOKEN), never this daemon's own token. Unset = the reply's `apple` field is null.
-    # apple_register_url = "http://laptop.lan:8088"
-    # apple_register_token = "…"
+    apple_register_url = "http://127.0.0.1:8088"
+    # Token comes from TAG_APPLE_TOKEN (the `tagd` Secret) — a different secret from
+    # TAG_DAEMON_TOKEN on purpose, so forwarding a bundle never hands over the daemon's own token.
     # FCM receiver credentials: reports arrive over FCM and nowhere else, so a daemon without a
     # receiver publishes locations: [] forever. Mounted from the `tagd-fcm` Secret rather than
     # seeded onto the PVC — a private key has no reason to live on writable storage. Registration

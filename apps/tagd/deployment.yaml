@@ -44,7 +44,13 @@ spec:
               set -eu
               [ -f /data/.fmdn-session.json ] || cp /seed/.fmdn-session.json /data/.fmdn-session.json
               [ -f /data/keys/tag-1.fmdn.json ] || { mkdir -p /data/keys; cp /seed/tag-1.fmdn.json /data/keys/tag-1.fmdn.json; }
-              ls -l /data /data/keys
+              # Apple's session and key, same copy-if-missing rule.
+              [ -f /data/.findmy-session.json ] || cp /seed/findmy-session.json /data/.findmy-session.json
+              [ -f /data/keys/tag-1.apple.json ] || { mkdir -p /data/keys; cp /seed/tag-1.apple.json /data/keys/tag-1.apple.json; }
+              # The provisioned CoreADI machine. This is the one thing here that cannot be
+              # re-minted: re-provisioning is a new fake device, which is the ec=-29003 road.
+              [ -f /data/state/identity.json ] || { mkdir -p /data/state; base64 -d /seed/coreadi-state.tgz.b64 | tar -xz -C /data/state --strip-components=1; }
+              ls -l /data /data/keys /data/state
           securityContext:
             runAsUser: 65532
             runAsGroup: 65532
@@ -107,6 +113,87 @@ spec:
             - name: fcm
               mountPath: /etc/fcm
               readOnly: true
+        # Apple's network. Needs anisette, so it lives beside the sidecar that provides it; its
+        # API stays on loopback, reachable only from the Google container's registration forward.
+        - name: apple
+          # renovate: datasource=docker depName=harbor.stevevaradi.me/stevevaradi/tagd
+          image: harbor.stevevaradi.me/stevevaradi/tagd:0.1.7
+          imagePullPolicy: IfNotPresent
+          args:
+            - serve
+            - apple
+          env:
+            # The Apple daemon answers to the bridge token, not the public one — and `tag serve
+            # apple` reads TAG_DAEMON_TOKEN, so that is the name this has to arrive under.
+            - name: TAG_DAEMON_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: tagd
+                  key: TAG_APPLE_TOKEN
+          envFrom:
+            # TAG_APPLE_PASSWORD (and TAG_APPLE_TOKEN, unused here on purpose).
+            - secretRef:
+                name: tagd
+          ports:
+            - name: apple-http
+              containerPort: 8088
+          startupProbe:
+            httpGet:
+              path: /health
+              port: apple-http
+            periodSeconds: 5
+            failureThreshold: 24
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: apple-http
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: 10m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: config
+              mountPath: /etc/tag
+              readOnly: true
+        # Apple's CoreADI (iTunes 12.8.3) under Unicorn: the ADI lineage Apple issues a
+        # searchPartyToken to. Plain HTTP on loopback — `tls::provider_client()` allows exactly
+        # that, and `apple_client()` still forces HTTPS for anything Apple.
+        - name: anisette
+          # renovate: datasource=docker depName=harbor.stevevaradi.me/stevevaradi/anisette-coreadi
+          image: harbor.stevevaradi.me/stevevaradi/anisette-coreadi:0.1.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: adi
+              containerPort: 6969
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: adi
+            periodSeconds: 5
+            failureThreshold: 12
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: adi
+            periodSeconds: 30
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              # Unicorn emulates a Mach-O; 128 Mi is not a number I have measured under load.
+              memory: 512Mi
+          volumeMounts:
+            # The provisioned machine, seeded by the init container. Read-write: the emulator
+            # writes its store.
+            - name: data
+              mountPath: /data/state
+              subPath: state
       volumes:
         - name: data
           persistentVolumeClaim:
