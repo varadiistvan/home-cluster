@@ -1,11 +1,17 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
+
+# Single-namespace kustomization: this transformer also lands the shared harbor pull
+# credential here (imagePullSecrets do not cross namespaces). Rotate: common/registry-pass-secret.enc.yaml
+namespace: media
 resources:
   - ./helmrelease.yaml
   - ./httproute.yaml
   - ./security-policy.yaml
   - ./postgres-immich-secret.enc.yaml
   - ./pvc.yaml
+  # Shared harbor pull credential: one ciphertext for the repo, media gets it from the namespace transformer above.
+  - ../../common/registry-pass-secret.enc.yaml
 configMapGenerator:
 - name: immich-values
   namespace: media

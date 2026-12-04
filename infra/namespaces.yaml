@@ -129,6 +129,11 @@ metadata:
 apiVersion: v1
 kind: Namespace
 metadata:
+  name: tagd
+---
+apiVersion: v1
+kind: Namespace
+metadata:
   name: quant-ux
 ---
 apiVersion: v1

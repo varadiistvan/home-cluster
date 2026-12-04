@@ -1,5 +1,9 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
+
+# Single-namespace kustomization: this transformer also lands the shared harbor pull
+# credential here (imagePullSecrets do not cross namespaces). Rotate: common/registry-pass-secret.enc.yaml
+namespace: syncthing
 resources:
   - ./syncthing-configmap.yaml
   - ./syncthing-service-gui.yaml
@@ -8,3 +12,5 @@ resources:
   - ./httproute.yaml
   - ./security-policy.yaml
   - ./ip-pool.yaml
+  # Shared harbor credential (one ciphertext for the repo, syncthing gets it via the namespace above).
+  - ../../common/registry-pass-secret.enc.yaml

@@ -1,0 +1,17 @@
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: tagd-data
+  namespace: tagd
+  labels:
+    app.kubernetes.io/name: tagd
+    app.kubernetes.io/instance: tagd
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: iscsi-csi
+  resources:
+    requests:
+      # Holds a session cache, one key file, and a few hundred snapshot rows.
+      storage: 100Mi

@@ -1,0 +1,29 @@
+---
+# The daemon's own config (`tag serve google --google-config /etc/tag/fmdn-fetch.toml`).
+#
+# Paths are relative to the working directory, which the image sets to /data — the PVC. So the
+# session cache and the tag key survive a restart, and a restart is the only thing that does not
+# need a fresh browser login. `bind` is 0.0.0.0 because a pod has no loopback worth serving.
+#
+# The bearer token is deliberately absent: it arrives as TAG_DAEMON_TOKEN from the `tagd`
+# Secret, and the environment value wins over this file. A token in a ConfigMap is not a secret.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tagd-config
+  namespace: tagd
+  labels:
+    app.kubernetes.io/name: tagd
+    app.kubernetes.io/instance: tagd
+data:
+  fmdn-fetch.toml: |
+    # edited by hand for the cluster; `tag config set` writes the laptop copy
+    bind = "0.0.0.0"
+    port = 8089
+    history = 200
+    poll_secs = 300
+    # Coverage is ~4 days and lapses with no error; renew a day ahead. Below the client's own
+    # warning threshold on purpose, so the app never shows a deadline the daemon would renew.
+    renew_ahead_secs = 86400
+    session_file = ".fmdn-session.json"
+    key_file = "keys/tag-1.fmdn.json"

@@ -1,0 +1,16 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Single-namespace kustomization: this transformer also lands the shared harbor pull
+# credential here (imagePullSecrets do not cross namespaces). Rotate: common/registry-pass-secret.enc.yaml
+namespace: tagd
+resources:
+  - ./tagd-secret.enc.yaml
+  - ./configmap.yaml
+  - ./pvc.yaml
+  - ./service.yaml
+  - ./deployment.yaml
+  - ./httproute.yaml
+  - ./security-policy.yaml
+  # Shared harbor credential (one ciphertext for the repo, tagd gets it via the namespace above).
+  - ../../common/registry-pass-secret.enc.yaml

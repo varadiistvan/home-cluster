@@ -1,0 +1,23 @@
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: tagd
+  namespace: tagd
+  annotations:
+    gethomepage.dev/enabled: "true"
+    gethomepage.dev/name: "tag bridge"
+    gethomepage.dev/group: "Home"
+    gethomepage.dev/icon: "mdi-key-variant"
+    gethomepage.dev/description: "Finder-network bridge for the tag app"
+spec:
+  parentRefs:
+    - name: cilium-gateway-local
+      namespace: network
+      sectionName: https-tagd
+  hostnames:
+    - tagd.stevevaradi.me
+  rules:
+    - backendRefs:
+        - name: tagd
+          port: 8089

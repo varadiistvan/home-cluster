@@ -1,7 +1,12 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
+
+# Single-namespace kustomization: this transformer also lands the shared harbor pull
+# credential here (imagePullSecrets do not cross namespaces). Rotate: common/registry-pass-secret.enc.yaml
+namespace: monitoring
 resources:
-  - ./registry-pass-secret.enc.yaml
   - ./grafana
   - ./kube-prometheus-stack
   - ./pi5-monitor
+  # Shared harbor credential (one ciphertext for the repo, monitoring gets it via the namespace above).
+  - ../common/registry-pass-secret.enc.yaml

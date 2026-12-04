@@ -1,0 +1,88 @@
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tagd
+  namespace: tagd
+  labels:
+    app.kubernetes.io/name: tagd
+    app.kubernetes.io/instance: tagd
+spec:
+  replicas: 1
+  # One PVC, and two daemons polling one Google session would each mint their own tokens.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: tagd
+      app.kubernetes.io/instance: tagd
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: tagd
+        app.kubernetes.io/instance: tagd
+      annotations:
+        iscsi.stevevaradi.me/eio-remediate: "true"
+    spec:
+      imagePullSecrets:
+        - name: registry-pass
+      securityContext:
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+      containers:
+        - name: tagd
+          # renovate: datasource=docker depName=harbor.stevevaradi.me/stevevaradi/tagd
+          image: harbor.stevevaradi.me/stevevaradi/tagd:0.1.0
+          imagePullPolicy: IfNotPresent
+          args:
+            - serve
+            - google
+            - --google-config
+            - /etc/tag/fmdn-fetch.toml
+          ports:
+            - name: http
+              containerPort: 8089
+          envFrom:
+            # TAG_DAEMON_TOKEN. Without it the daemon serves the snapshot to anyone who can
+            # reach it, which was fine on a laptop's loopback and is not fine behind a gateway.
+            - secretRef:
+                name: tagd
+          # /healthz only: every other route answers 401 without the bearer token, and a probe
+          # cannot carry one — that combination kills a perfectly healthy pod.
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            failureThreshold: 12
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 15
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 30
+          resources:
+            requests:
+              cpu: 10m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: config
+              mountPath: /etc/tag
+              readOnly: true
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: tagd-data
+        - name: config
+          configMap:
+            name: tagd-config
