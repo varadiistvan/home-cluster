@@ -36,7 +36,7 @@ spec:
       initContainers:
         - name: seed
           # renovate: datasource=docker depName=harbor.stevevaradi.me/stevevaradi/tagd
-          image: harbor.stevevaradi.me/stevevaradi/tagd:0.1.3
+          image: harbor.stevevaradi.me/stevevaradi/tagd:0.1.4
           imagePullPolicy: IfNotPresent
           command: ["/bin/sh", "-c"]
           args:
@@ -58,7 +58,7 @@ spec:
       containers:
         - name: tagd
           # renovate: datasource=docker depName=harbor.stevevaradi.me/stevevaradi/tagd
-          image: harbor.stevevaradi.me/stevevaradi/tagd:0.1.3
+          image: harbor.stevevaradi.me/stevevaradi/tagd:0.1.4
           imagePullPolicy: IfNotPresent
           args:
             - serve
@@ -104,6 +104,9 @@ spec:
             - name: config
               mountPath: /etc/tag
               readOnly: true
+            - name: fcm
+              mountPath: /etc/fcm
+              readOnly: true
       volumes:
         - name: data
           persistentVolumeClaim:
@@ -114,3 +117,6 @@ spec:
         - name: seed
           secret:
             secretName: tagd-seed
+        - name: fcm
+          secret:
+            secretName: tagd-fcm

@@ -7,6 +7,7 @@ namespace: tagd
 resources:
   - ./tagd-secret.enc.yaml
   - ./tagd-seed-secret.enc.yaml
+  - ./tagd-fcm-secret.enc.yaml
   - ./configmap.yaml
   - ./pvc.yaml
   - ./service.yaml

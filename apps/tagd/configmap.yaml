@@ -27,3 +27,8 @@ data:
     renew_ahead_secs = 86400
     session_file = ".fmdn-session.json"
     key_file = "keys/tag-1.fmdn.json"
+    # FCM receiver credentials: reports arrive over FCM and nowhere else, so a daemon without a
+    # receiver publishes locations: [] forever. Mounted from the `tagd-fcm` Secret rather than
+    # seeded onto the PVC — a private key has no reason to live on writable storage. Registration
+    # from scratch is not an option here: c2dm throttles by IP, so the pod must reuse a receiver.
+    fcm_creds = "/etc/fcm/fmdn-fcm.json"
