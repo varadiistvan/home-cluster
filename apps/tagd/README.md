@@ -11,10 +11,14 @@ Image: `harbor.stevevaradi.me/stevevaradi/tagd`, built from `deploy/tagd.Contain
 
 ## Build and push
 
+Multi-arch or it will not schedule: p1/p2/p3/macm1 are arm64, `mini2` is amd64, and an
+amd64-only image sits in `ImagePullBackOff` (`no match for platform in manifest`) on whatever
+node the scheduler picks.
+
 ```sh
 cd ~/Stuff/homeproj/tag
-podman build -f deploy/tagd.Containerfile -t harbor.stevevaradi.me/stevevaradi/tagd:0.1.0 .
-podman push harbor.stevevaradi.me/stevevaradi/tagd:0.1.0
+docker buildx build --builder multiarch --platform linux/amd64,linux/arm64 \
+  -f deploy/tagd.Containerfile -t harbor.stevevaradi.me/stevevaradi/tagd:0.1.0 --push .
 ```
 
 ## The token (once)
@@ -36,20 +40,41 @@ printf 'apiVersion: v1\nkind: Secret\nmetadata:\n  name: tagd\n  namespace: tagd
 Whatever lands there is what goes in the app's token box — copy it out with
 `sops --decrypt apps/tagd/tagd-secret.enc.yaml | grep TAG_DAEMON_TOKEN`.
 
-## Seed the session and the key (once)
+## Seed the session and the key (once, and after a rebuild)
 
-Both live on the PVC, relative to `/data`. Getting them there beats running a browser login
-inside a pod:
+The daemon wants `/.fmdn-session.json` and `keys/tag-1.fmdn.json` under `/data` and exits without
+them. `tagd-seed-secret.enc.yaml` holds both, sops-encrypted like everything else here, mounted
+read-only at `/seed`; the `seed` initContainer copies each file only if it is missing. So a fresh
+PVC — a rebuilt cluster, a wiped volume — comes up on its own, and a restart never rolls back the
+daemon's own writes.
+
+There is no volume backup in this cluster (Barman covers Postgres only), which is why the
+bootstrap lives in git rather than in a snapshot.
+
+When the laptop's copy moves (a fresh `tag login`, a re-pair), re-capture it:
 
 ```sh
-kubectl -n tagd cp .fmdn-session.json deploy/tagd:/data/.fmdn-session.json
-kubectl -n tagd cp keys/tag-1.fmdn.json deploy/tagd:/data/keys/tag-1.fmdn.json
+cd ~/Stuff/homeproj/tag && umask 077
+{
+  printf 'apiVersion: v1\nkind: Secret\nmetadata:\n  name: tagd-seed\n  namespace: tagd\ntype: Opaque\nstringData:\n'
+  printf '  .fmdn-session.json: |\n'; sed 's/^/    /' .fmdn-session.json
+  printf '  tag-1.fmdn.json: |\n'; sed 's/^/    /' keys/tag-1.fmdn.json
+} > ~/Stuff/homeproj/home-cluster/apps/tagd/tagd-seed-secret.yaml
+cd ~/Stuff/homeproj/home-cluster/apps/tagd && sops --encrypt tagd-seed-secret.yaml > tagd-seed-secret.enc.yaml
+rm tagd-seed-secret.yaml
+kubectl -n tagd delete pod -l app.kubernetes.io/name=tagd   # initContainer re-copies only what /data lacks
 ```
 
-`kubectl cp` into a running pod needs the file's parent directory; create `keys/` first
-(`kubectl -n tagd exec deploy/tagd -- mkdir -p /data/keys`). A restart without them is not
-fatal — the pod just sits until they arrive — but it is why `renew_ahead_secs` is a day: a
-bridge that has been down since morning still has time.
+Note: a pod already holding a session will *keep* it, because the copy is copy-if-missing. To
+force the new one on, delete `/data/.fmdn-session.json` from the running pod (or the PVC) first.
+
+**What this does not survive.** `aas_token`/`oauth_token` are Google refresh tokens: no expiry
+clock, but a password change, a "sign out everywhere", revoking the app's account access, or a
+security review kills them, and only a browser login with 2FA brings them back. `adm_token` and
+`spot_token` are throwaway access tokens re-derived from those, so their rotation is not a reason
+to re-capture. `keys/tag-1.fmdn.json` holds the fmdn private key plus registration records that
+`do_renew` writes back; an old copy of that file self-heals while the session lives, but losing it
+outright means re-pairing the tag. Net: re-capture after a login, not after every poll.
 
 ## Point the app at it
 

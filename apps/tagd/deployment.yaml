@@ -30,6 +30,31 @@ spec:
         runAsUser: 65532
         runAsGroup: 65532
         fsGroup: 65532
+      # Seed-on-empty: the PVC is the live state (tokens rotate, renewals get written back), and
+      # the `tagd-seed` Secret is only the bootstrap that lets a rebuilt cluster come up without a
+      # browser login. Copy-if-missing, so the pod never reverts runtime state.
+      initContainers:
+        - name: seed
+          # renovate: datasource=docker depName=harbor.stevevaradi.me/stevevaradi/tagd
+          image: harbor.stevevaradi.me/stevevaradi/tagd:0.1.0
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -eu
+              [ -f /data/.fmdn-session.json ] || cp /seed/.fmdn-session.json /data/.fmdn-session.json
+              [ -f /data/keys/tag-1.fmdn.json ] || { mkdir -p /data/keys; cp /seed/tag-1.fmdn.json /data/keys/tag-1.fmdn.json; }
+              ls -l /data /data/keys
+          securityContext:
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: seed
+              mountPath: /seed
+              readOnly: true
       containers:
         - name: tagd
           # renovate: datasource=docker depName=harbor.stevevaradi.me/stevevaradi/tagd
@@ -86,3 +111,6 @@ spec:
         - name: config
           configMap:
             name: tagd-config
+        - name: seed
+          secret:
+            secretName: tagd-seed
