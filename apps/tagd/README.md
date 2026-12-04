@@ -34,7 +34,7 @@ source is gitignored. To rotate:
 umask 077
 printf 'apiVersion: v1\nkind: Secret\nmetadata:\n  name: tagd\n  namespace: tagd\ntype: Opaque\nstringData:\n  TAG_DAEMON_TOKEN: %s\n' \
   "$(openssl rand -hex 24)" > apps/tagd/tagd-secret.yaml
-./encrypt.sh && rm apps/tagd/tagd-secret.yaml
+./encrypt.sh && ./delete-unencrypted.sh
 ```
 
 Whatever lands there is what goes in the app's token box — copy it out with
@@ -60,8 +60,7 @@ cd ~/Stuff/homeproj/tag && umask 077
   printf '  .fmdn-session.json: |\n'; sed 's/^/    /' .fmdn-session.json
   printf '  tag-1.fmdn.json: |\n'; sed 's/^/    /' keys/tag-1.fmdn.json
 } > ~/Stuff/homeproj/home-cluster/apps/tagd/tagd-seed-secret.yaml
-cd ~/Stuff/homeproj/home-cluster/apps/tagd && sops --encrypt tagd-seed-secret.yaml > tagd-seed-secret.enc.yaml
-rm tagd-seed-secret.yaml
+cd ~/Stuff/homeproj/home-cluster && ./encrypt.sh && ./delete-unencrypted.sh
 kubectl -n tagd delete pod -l app.kubernetes.io/name=tagd   # initContainer re-copies only what /data lacks
 ```
 
