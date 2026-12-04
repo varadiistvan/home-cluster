@@ -27,6 +27,11 @@ data:
     renew_ahead_secs = 86400
     session_file = ".fmdn-session.json"
     key_file = "keys/tag-1.fmdn.json"
+    # Poll every keys/*.fmdn.json too, re-scanned each cycle. This is what makes phone onboarding
+    # work: `POST /register` from the app writes `keys/<name>.fmdn.json` right here, and a daemon
+    # polling one hard-named file would never look at it — the tag would be provisioned, registered
+    # on Google's side, and permanently report nothing.
+    key_dir = "keys"
     # FCM receiver credentials: reports arrive over FCM and nowhere else, so a daemon without a
     # receiver publishes locations: [] forever. Mounted from the `tagd-fcm` Secret rather than
     # seeded onto the PVC — a private key has no reason to live on writable storage. Registration
