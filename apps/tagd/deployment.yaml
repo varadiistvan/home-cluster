@@ -36,7 +36,7 @@ spec:
       initContainers:
         - name: seed
           # renovate: datasource=docker depName=harbor.stevevaradi.me/stevevaradi/tagd
-          image: harbor.stevevaradi.me/stevevaradi/tagd:0.1.1
+          image: harbor.stevevaradi.me/stevevaradi/tagd:0.1.2
           imagePullPolicy: IfNotPresent
           command: ["/bin/sh", "-c"]
           args:
@@ -58,7 +58,7 @@ spec:
       containers:
         - name: tagd
           # renovate: datasource=docker depName=harbor.stevevaradi.me/stevevaradi/tagd
-          image: harbor.stevevaradi.me/stevevaradi/tagd:0.1.1
+          image: harbor.stevevaradi.me/stevevaradi/tagd:0.1.2
           imagePullPolicy: IfNotPresent
           args:
             - serve

@@ -92,6 +92,30 @@ curl -s -H "Authorization: Bearer $TOKEN" https://tagd.stevevaradi.me/ | head -c
 The third one names the tag and its coverage clock. If it names a different tag than the app is
 showing, the app says so rather than borrowing the deadline.
 
+## When the login dies
+
+Google can revoke the refresh token (password change, "sign out everywhere", revoked app access).
+Symptoms: `/` still answers 200, but the snapshot keeps `"updated": null`, and the log repeats
+`poll failed: http 401`. A *shortened* ADM token is not this — the daemon re-mints that by itself
+in 2 s.
+
+Fix it from a browser: `https://tagd.stevevaradi.me/login`. The page states the session state,
+shows the `android_id` the ac2dm exchange must use, and walks the `EmbeddedSetup → oauth_token →
+gpsoauth.exchange_token` steps (`tag/docs/GOOGLE_LOGIN.md` §1). Paste the AAS token plus the
+daemon's bearer token. `docs/GOOGLE_LOGIN.md` §3 records what that page never sees (your password)
+and never writes (a session file it could not persist).
+
+To get told instead of finding out, give the ConfigMap an `[mqtt]` section; the daemon then
+publishes `{base_topic}/status` (retained) and HA can alert on it:
+
+```yaml
+binary_sensor:
+  - platform: mqtt
+    name: tagd session
+    state_topic: tag/status
+    value_template: "{{ 'OFF' if value_json.session == 'live' else 'ON' }}"
+```
+
 ## Not here
 
 `tag serve apple` (the Apple side needs its own store and has never run in the cluster), and
