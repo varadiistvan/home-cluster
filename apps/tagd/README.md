@@ -105,16 +105,22 @@ gpsoauth.exchange_token` steps (`tag/docs/GOOGLE_LOGIN.md` §1). Paste the AAS t
 daemon's bearer token. `docs/GOOGLE_LOGIN.md` §3 records what that page never sees (your password)
 and never writes (a session file it could not persist).
 
-To get told instead of finding out, give the ConfigMap an `[mqtt]` section; the daemon then
-publishes `{base_topic}/status` (retained) and HA can alert on it:
+Both daemons publish to Vernemq (`vernemq.home.svc.cluster.local:1883`) under the `findmy`
+MQTT user; the password arrives as `TAG_MQTT_PASSWORD` from the `tagd` Secret, same rule as
+the daemon token. Apple: `findmy/device_tracker/<tag>/attributes` + `/availability` (retained).
+Google: `fmdn/locations` and `fmdn/status` (retained, so a dead session is alertable):
 
 ```yaml
 binary_sensor:
   - platform: mqtt
     name: tagd session
-    state_topic: tag/status
+    state_topic: fmdn/status
     value_template: "{{ 'OFF' if value_json.session == 'live' else 'ON' }}"
 ```
+
+Home Assistant consumes the location topics through the `tag` integration
+(`tag/ha/custom_components/tag`), not through MQTT discovery — `discovery_prefix = ""`
+in the Apple config keeps the daemon from creating a second `device_tracker` per tag.
 
 ## Not here
 
